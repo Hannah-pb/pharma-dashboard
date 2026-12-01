@@ -4508,26 +4508,42 @@ function parseInvDate(v) {
     const d = new Date(parseInt(mdyyyy[3]), parseInt(mdyyyy[1])-1, parseInt(mdyyyy[2]));
     return isNaN(d.getTime()) ? null : d;
   }
-  // M/D or MM/DD (당해연도): 6/9, 8/7 — 연도 올림 없이 그대로 사용
+  // M/D or MM/DD (연도 없음): 6/9, 1/15 — 올해로 보되 6개월 넘게 지난 날짜면 내년 (12월에 적은 1/15 = 내년 1월)
   const md = v.match(/^(\d{1,2})\/(\d{1,2})$/);
   if (md) {
-    const thisYear = new Date().getFullYear();
-    const d = new Date(thisYear, parseInt(md[1]) - 1, parseInt(md[2]));
+    const d = _invNoYearDate(parseInt(md[1]), () => parseInt(md[2]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  // 연도+월: 27년 1월, 2027년 3월 말 (초/중/말 없으면 1일)
+  const ymText = v.match(/^(\d{2}|\d{4})년\s*(\d{1,2})월\s*(초순?|중순?|하순|말)?/);
+  if (ymText) {
+    const y = parseInt(ymText[1]) + (ymText[1].length === 2 ? 2000 : 0), month = parseInt(ymText[2]);
+    const d = new Date(y, month - 1, _invMonthPosDay(y, month, ymText[3]));
     return isNaN(d.getTime()) ? null : d;
   }
   // "8월 초" → 8/1, "8월 중" → 8/15, "8월 말" → 8월 말일
   const krText = v.match(/^(\d{1,2})월\s*(초순?|중순?|하순|말)/);
   if (krText) {
-    const thisYear = new Date().getFullYear();
     const month = parseInt(krText[1]);
-    const pos = krText[2];
-    const day = (pos === '초' || pos === '초순') ? 1
-              : (pos === '중' || pos === '중순') ? 15
-              : new Date(thisYear, month, 0).getDate(); // 말/하순 = 말일
-    const d = new Date(thisYear, month - 1, day);
+    const d = _invNoYearDate(month, y => _invMonthPosDay(y, month, krText[2]));
     return isNaN(d.getTime()) ? null : d;
   }
   return null;
+}
+
+// 연도 없는 날짜: 올해로 두되 6개월 넘게 지났으면 내년 (dayFn은 연도를 받아 일자를 돌려줌)
+function _invNoYearDate(month, dayFn) {
+  const today = new Date(); today.setHours(0,0,0,0);
+  let y = today.getFullYear(), d = new Date(y, month - 1, dayFn(y));
+  if ((today - d) / 86400000 > 183) { y++; d = new Date(y, month - 1, dayFn(y)); }
+  return d;
+}
+
+// '초'=1일, '중'=15일, '말/하순'=말일, 없으면 1일
+function _invMonthPosDay(y, month, pos) {
+  if (!pos || pos === '초' || pos === '초순') return 1;
+  if (pos === '중' || pos === '중순') return 15;
+  return new Date(y, month, 0).getDate();
 }
 
 function addDays(date, n) {
