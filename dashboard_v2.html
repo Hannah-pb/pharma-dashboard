@@ -476,6 +476,7 @@ tr.alarm-yellow:hover td{background:#fef08a!important}
 .seg-link:hover{border-color:#9db0cc;box-shadow:0 1px 2px rgba(15,23,32,.05),0 10px 28px rgba(29,63,114,.12)}
 .mr-flow-row{cursor:pointer}
 .mr-flow-row:hover td{background:#f8fafc}
+.mr-flow-avg td{background:#fafbfc;color:#475569}
 .mr-flow-row.on td{background:#eaf0f8!important;font-weight:700;color:#1d3f72}
 .mr-flow-sum td{border-top:2px solid #e8edf3}
 .mr-mini-col span{font-size:.6rem;color:#94a3b8;text-align:center;margin-top:3px;line-height:1}
@@ -945,6 +946,7 @@ const OVR_QTY_GIDS   = { gongu: '1485177878', ss: '1736983203', ihub: '450272287
 // ── 국내 판매 raw 탭 (월 매출 현황용 — BQ 대체) ──
 const RAW_SALES_ID   = '1nkKrL8YaudsdjTjIZjDmE5NYoubgcSRIFUObyLiJRlQ';
 const RAW_SALES_GID  = '1605737796';
+const COUPANG_RAW_GID = '1118805709'; // 로켓그로스 raw 탭: 쿠팡 판매자배송 + 로켓그로스 매출 (판매분석 > 국내의 쿠팡 기준)
 let   IHUB_ROWS      = []; // (미사용, 하위호환 유지)
 let   OVR_DATA       = null; // parseOverseasSheet 결과
 let   mrLoaded      = false;
@@ -5264,6 +5266,11 @@ function renderOrderTimeline() {
 // ═══════════════════════════════════════════════════════
 let mrLoadStatus  = null; // { bqOk, ihubOk }
 let mrRawLoaded   = false;
+let COUPANG_ROWS  = null;   // 로켓그로스 raw 탭 → ROWS 형식 (로드 실패 시 null → raw 쿠팡 그대로 사용)
+// 판매분석 > 국내용 행: raw 쿠팡(마켓플레이스만)을 빼고 로켓그로스 raw 탭으로 대체
+function mrRowsWithCoupang() {
+  return COUPANG_ROWS ? [...ROWS.filter(r => r.ch !== '쿠팡'), ...COUPANG_ROWS] : ROWS;
+}
 let mrRawDate     = '';   // 데이터 기준일 (마지막 행 주문일, "YYYY.MM.DD")
 let ovrSalesLoaded  = false;
 let ovrSalesLoading = null;
@@ -5527,6 +5534,34 @@ async function loadMonthlyReportData() {
       console.warn('[MR] RAW 판매 로드 실패:', e.message || e);
     }
 
+    // 쿠팡: raw 시트엔 마켓플레이스(우리 창고 출고)만 있어 '로켓그로스 raw' 탭(판매자배송 + 로켓그로스)으로 대체
+    if (bqOk && !COUPANG_ROWS) {
+      try {
+        const resp = await fetch(`https://docs.google.com/spreadsheets/d/${RAW_SALES_ID}/export?format=csv&gid=${COUPANG_RAW_GID}`);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const rows = parseCSV(await resp.text());
+        const hdr = rows[0].map(h => String(h||'').replace(/\n/g,' ').trim());
+        const ix = name => hdr.indexOf(name);
+        const iRev = ix('매출(원)'), iOrd = ix('주문'), iQty = ix('판매량'), iFq = ix('최종 수량'), iPack = ix('구성'),
+              iProd = ix('대표품목명'), iY = ix('연'), iM = ix('월'), iWay = ix('판매방식');
+        if ([iRev, iY, iM, iProd].some(i => i < 0)) throw new Error('컬럼 없음');
+        const pn = v => { const n = parseFloat(String(v??'').replace(/[,\s₩]/g,'')); return isNaN(n) ? 0 : n; };
+        const brandOf = {}; ROWS.forEach(r => { if (r.prod && r.brand && !brandOf[r.prod]) brandOf[r.prod] = r.brand; });
+        const years = new Set(ROWS.map(r => r.year)); // raw 시트에 있는 연도만
+        COUPANG_ROWS = rows.slice(1).map(r => ({
+          ch: '쿠팡', dist: '1.일반', brand: brandOf[String(r[iProd]||'').trim()] || '',
+          year: parseInt(r[iY]) || 0, month: parseInt(r[iM]) || 0, day: 0, week: 0,
+          prod: String(r[iProd]||'').trim(), qty: pn(r[iQty]), rev: pn(r[iRev]), fqty: pn(r[iFq]),
+          cid: '', ord: iOrd >= 0 ? pn(r[iOrd]) : 0, ph: '', pack: iPack >= 0 ? pn(r[iPack]) : 0,
+          category: '', exclude: '', way: iWay >= 0 ? String(r[iWay]||'').trim() : '',
+        })).filter(r => r.rev !== 0 && years.has(r.year) && r.month >= 1 && r.month <= 12);
+        console.log(`[MR] 로켓그로스 raw ${COUPANG_ROWS.length}건 (쿠팡)`);
+      } catch(e) {
+        COUPANG_ROWS = null;
+        console.warn('[MR] 로켓그로스 raw 로드 실패 — raw 쿠팡(마켓플레이스) 사용:', e.message || e);
+      }
+    }
+
 
     mrLoaded = true;
     mrLoadStatus = { bqOk, ihubOk };
@@ -5598,6 +5633,8 @@ async function renderMonthlyReport() {
   const status = await loadMonthlyReportData().catch(() => ({ bqOk:false }));
   const bqOk   = status?.bqOk !== false;
   spinner.style.display = 'none';
+  // 쿠팡은 로켓그로스 raw 탭 기준 (raw 쿠팡 = 마켓플레이스만이라 제외)
+  const ROWS = mrRowsWithCoupang();
 
   const noteEl = document.getElementById('mrLoadNote');
   if (noteEl) noteEl.textContent = mrRawDate ? `데이터 기준: ${mrRawDate}` : (bqOk ? '' : '데이터 로드 실패');
@@ -5614,6 +5651,9 @@ async function renderMonthlyReport() {
   if (!ymSet[mrView.year]) mrView.year = curYear;
   if (mrView.month && !ymSet[mrView.year].has(mrView.month)) mrView.month = 0;
   const Y = mrView.year, M = mrView.month;
+  // 월 평균 기준: 마감된 달만 (진행 중인 이번 달 제외)
+  const closedMs = [...ymSet[Y]].filter(k => !(Y === curYear && k === curMonth)).sort((a,b) => a-b);
+  const avgNote = n => `월 평균 = 마감된 ${n}개월 평균 (진행 중인 달 제외)`;
 
   const sel = document.getElementById('mrMonthSel');
   if (sel) sel.innerHTML = Object.keys(ymSet).map(Number).sort((a,b) => b-a).map(y =>
@@ -5790,12 +5830,14 @@ async function renderMonthlyReport() {
     const list = Object.entries(chs).map(([ch,arr]) => ({ ch, arr, tot: arr.reduce((s,v)=>s+v,0) })).sort((a,b) => b.tot-a.tot);
     const sumArr = Array(13).fill(0); list.forEach(x => x.arr.forEach((v,i) => sumArr[i] += v));
     const base = sumArr.reduce((s,v)=>s+v,0);
+    const avgOf = arr => closedMs.length ? closedMs.reduce((s,k) => s + (arr[k]||0), 0) / closedMs.length : 0;
     const row = (label, arr, style='') => { const t = arr.reduce((s,v)=>s+v,0);
-      return `<tr${style}><td>${label}</td>${MOS.map(k => `<td class="num">${arr[k] ? fb(arr[k]) : '—'}</td>`).join('')}<td class="num" style="font-weight:700">${fb(t)}</td><td class="num">${base>0?(t/base*100).toFixed(1):0}%</td></tr>`; };
+      return `<tr${style}><td>${label}</td>${MOS.map(k => `<td class="num">${arr[k] ? fb(arr[k]) : '—'}</td>`).join('')}<td class="num" style="font-weight:700">${fb(t)}</td><td class="num">${fb(avgOf(arr))}</td><td class="num">${base>0?(t/base*100).toFixed(1):0}%</td></tr>`; };
     chTable = !list.length ? emptyH : `<div class="tbl-wrap"><table class="mr-ch-tbl mr-tbl-year">
-      <colgroup><col style="width:120px">${MOS.map(()=>'<col>').join('')}<col><col></colgroup>
-      <thead><tr><th>채널</th>${MOS.map(k => `<th>${k}월</th>`).join('')}<th>합계</th><th>비중</th></tr></thead>
-      <tbody>${list.map(x => row(x.ch, x.arr)).join('')}${row('합계', sumArr, SUM_STYLE)}</tbody></table></div>`;
+      <colgroup><col style="width:120px">${MOS.map(()=>'<col>').join('')}<col><col><col></colgroup>
+      <thead><tr><th>채널</th>${MOS.map(k => `<th>${k}월</th>`).join('')}<th>합계</th><th>월 평균</th><th>비중</th></tr></thead>
+      <tbody>${list.map(x => row(x.ch, x.arr)).join('')}${row('합계', sumArr, SUM_STYLE)}</tbody></table></div>
+      <div style="font-size:.72rem;color:#94a3b8;margin-top:8px">${avgNote(closedMs.length)}</div>`;
   } else {
     // 월: 달성률·전월비는 예상마감 기준
     const pm = M === 1 ? { y:Y-1, m:12 } : { y:Y, m:M-1 };
@@ -5808,12 +5850,16 @@ async function renderMonthlyReport() {
     // 채널 목표는 일반 채널 목표 → 일반 필터에서만. 합계 목표는 국내/공구/일반별
     const chTgt  = ch => mrView.type === '일반' && CH_KEY[ch] ? tgt2(CH_KEY[ch], M) : null;
     const sumTgt = tgt2(mrView.type === '공구' ? 'gongu' : mrView.type === '일반' ? 'ilban' : 'domestic', M);
-    const row = (label, cur, prev, t2, style='') => { const pj = proj(cur);
-      return `<tr${style}><td>${label}</td><td class="num"${inProg?'':' style="font-weight:700"'}>${fb(cur)}</td>${inProg?`<td class="num" style="font-weight:700">${fb(pj)}</td>`:''}<td class="num">${t2?fb(t2):'—'}</td><td>${ach(pj,t2).html}</td><td class="num">${fb(prev)}</td><td>${safe(pj,prev).html}</td><td class="num">${base>0?(cur/base*100).toFixed(1):0}%</td></tr>`; };
+    const avgMs = closedMs.filter(k => k <= M);
+    const chAvg = ch => avgMs.length ? avgMs.reduce((s,k) => s + S(byMonth[k].filter(typeOk).filter(r => ch == null || (r.ch||'기타') === ch))
+      + ((ch == null || ch === '기타') && withEtc ? etcM[k] : 0), 0) / avgMs.length : 0;
+    const row = (label, cur, prev, t2, avg, style='') => { const pj = proj(cur);
+      return `<tr${style}><td>${label}</td><td class="num"${inProg?'':' style="font-weight:700"'}>${fb(cur)}</td>${inProg?`<td class="num" style="font-weight:700">${fb(pj)}</td>`:''}<td class="num">${t2?fb(t2):'—'}</td><td>${ach(pj,t2).html}</td><td class="num">${fb(prev)}</td><td>${safe(pj,prev).html}</td><td class="num">${fb(avg)}</td><td class="num">${base>0?(cur/base*100).toFixed(1):0}%</td></tr>`; };
     chTable = !list.length ? emptyH : `<div class="tbl-wrap"><table class="mr-ch-tbl mr-tbl-eq">
-      <colgroup><col style="width:140px">${'<col>'.repeat(inProg?7:6)}</colgroup>
-      <thead><tr><th>채널</th><th>${M}월</th>${inProg?'<th>예상마감</th>':''}<th>목표</th><th>달성률</th><th>전월</th><th>전월비</th><th>비중</th></tr></thead>
-      <tbody>${list.map(ch => row(ch, sumCh(cRows,ch), sumCh(pRows,ch), chTgt(ch))).join('')}${row('합계', base, S(pRows) + etcPrev, sumTgt, SUM_STYLE)}</tbody></table></div>`;
+      <colgroup><col style="width:140px">${'<col>'.repeat(inProg?8:7)}</colgroup>
+      <thead><tr><th>채널</th><th>${M}월</th>${inProg?'<th>예상마감</th>':''}<th>목표</th><th>달성률</th><th>전월</th><th>전월비</th><th>월 평균</th><th>비중</th></tr></thead>
+      <tbody>${list.map(ch => row(ch, sumCh(cRows,ch), sumCh(pRows,ch), chTgt(ch), chAvg(ch))).join('')}${row('합계', base, S(pRows) + etcPrev, sumTgt, chAvg(null), SUM_STYLE)}</tbody></table></div>
+      <div style="font-size:.72rem;color:#94a3b8;margin-top:8px">${avgMs.length ? `월 평균 = ${Y}년 1~${avgMs[avgMs.length-1]}월 중 마감된 ${avgMs.length}개월 평균` : '월 평균: 마감된 달이 없습니다'}</div>`;
   }
   // 공구/일반 필터 — 전체 탭에서만 (공구·일반 탭은 탭 자체가 필터)
   const typeSel = mrView.tab !== 'all' ? '' : `<select onchange="mrSetView({type:this.value})">
@@ -5927,9 +5973,12 @@ async function renderMonthlyReport() {
     <colgroup><col style="width:100px">${heads.map(() => '<col>').join('')}</colgroup>
     <thead><tr><th>월</th>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead>
     <tbody>${data.map(d => tr(d, d.k + '월', 'mr-flow-row' + (d.k === M ? ' on' : ''), `mrSetView({month:${d.k}})`)).join('')}
-      ${tr({ ...sum, est: data.some(d => d.est) }, `${Y}년 전체`, 'mr-flow-row mr-flow-sum' + (!M ? ' on' : ''), 'mrSetView({month:0})')}</tbody>
+      ${tr({ ...sum, est: data.some(d => d.est) }, `${Y}년 전체`, 'mr-flow-row mr-flow-sum' + (!M ? ' on' : ''), 'mrSetView({month:0})')}
+      ${(() => { const cl = data.filter(d => closedMs.includes(d.k)), n = cl.length; if (!n) return '';
+        const a = cl.reduce((o,d) => { ['rev','raw','n','qty','ord','pj'].forEach(f => o[f] += d[f] / n); return o; }, { rev:0, raw:0, n:0, qty:0, ord:0, pj:0, t:0, est:false });
+        return tr(a, '월 평균', 'mr-flow-avg', ''); })()}</tbody>
   </table></div>
-  <div style="font-size:.72rem;color:#94a3b8;margin-top:8px">${isGs ? '공구 횟수 = 약사님 × 대표품목 수 · ' : '매출 = 채널 + 기타 · 주문수·객단가·판매량은 채널 기준 · '}객단가 = 매출 ÷ 주문수 · 진행 중인 달의 목표 대비는 예상마감 기준</div>
+  <div style="font-size:.72rem;color:#94a3b8;margin-top:8px">${isGs ? '공구 횟수 = 약사님 × 대표품목 수 · ' : '매출 = 채널 + 기타 · 주문수·객단가·판매량은 채널 기준 · '}객단가 = 매출 ÷ 주문수 · 진행 중인 달의 목표 대비는 예상마감 기준 · ${avgNote(data.filter(d => closedMs.includes(d.k)).length)}</div>
 </div>`;
   };
   const drawFlow = seg => {
