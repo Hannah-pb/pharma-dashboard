@@ -7,6 +7,7 @@
 <meta property="og:title" content="파마브로스 커머스팀 대시보드">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden}
@@ -46,6 +47,13 @@ body{font-family:'Pretendard','Malgun Gothic','맑은 고딕',sans-serif;display
 /* ── Loading ── */
 #loading{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:16px;position:absolute;inset:0;background:#f1f5f9;z-index:20}
 #loading.hidden{display:none}
+#authGate{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#f1f5f9}
+#authGate.hidden{display:none}
+.auth-card{background:#fff;border-radius:16px;box-shadow:0 4px 24px rgba(15,23,42,.08);padding:40px 44px;text-align:center;max-width:380px;width:calc(100% - 32px)}
+.auth-title{font-size:1.15rem;font-weight:700;color:#1e293b;margin-bottom:10px}
+.auth-msg{font-size:.85rem;color:#64748b;line-height:1.6;margin-bottom:24px}
+.auth-btn{display:inline-flex;align-items:center;gap:10px;padding:11px 22px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font:inherit;font-size:.9rem;font-weight:600;color:#1e293b;cursor:pointer}
+.auth-btn:hover{background:#f8fafc}
 .spinner{width:42px;height:42px;border:3px solid #dbeafe;border-top-color:#3b82f6;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .loading-text{color:#3b82f6;font-size:14px}
@@ -647,6 +655,15 @@ tr.alarm-yellow:hover td{background:#fef08a!important}
 <button id="hamburger">☰</button>
 <div id="overlay"></div>
 
+<!-- ═══ 로그인 ═══ -->
+<div id="authGate" class="hidden">
+  <div class="auth-card">
+    <div class="auth-title">파마브로스 커머스팀 대시보드</div>
+    <div class="auth-msg" id="authMsg"></div>
+    <button class="auth-btn" id="authBtn"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.8c4.3-4 6.9-9.9 6.9-17.2z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.8c-2.1 1.4-4.8 2.3-8.5 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>Google 계정으로 로그인</button>
+  </div>
+</div>
+
 <!-- ═══ SIDEBAR ═══ -->
 <nav id="sidebar">
   <div class="sb-header">
@@ -906,6 +923,134 @@ tr.alarm-yellow:hover td{background:#fef08a!important}
 
 <script>
 // ═══════════════════════════════════════════════════════
+//  회사 구글 로그인 + 시트 읽기
+//  AUTH_CLIENT_ID 가 비어 있으면 로그인 없이 공개 CSV로 읽음 (기존 방식)
+//  값이 있으면 회사 계정 로그인 후, 로그인한 사람의 권한으로 Sheets API에서 읽음
+// ═══════════════════════════════════════════════════════
+const AUTH_CLIENT_ID = '';                    // 구글 클라우드 OAuth 클라이언트 ID (…apps.googleusercontent.com)
+const AUTH_DOMAIN    = 'pharma-bros.com';
+const AUTH_SCOPE     = 'https://www.googleapis.com/auth/spreadsheets.readonly';
+const AUTH_TOKEN_KEY = 'pbDashToken';
+let   authToken      = null;                  // { token, exp }
+let   authWaiting    = null;                  // 로그인 대기 Promise
+
+function _authLoadToken() {
+  try {
+    const t = JSON.parse(localStorage.getItem(AUTH_TOKEN_KEY) || 'null');
+    if (t && t.exp > Date.now() + 120000) authToken = t;
+  } catch (e) {}
+}
+function _authSaveToken(t) {
+  authToken = t;
+  try { t ? localStorage.setItem(AUTH_TOKEN_KEY, JSON.stringify(t)) : localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) {}
+}
+
+// 유효한 토큰을 돌려줌. 없으면 로그인 화면을 띄우고 버튼 클릭을 기다림
+function getAuthToken() {
+  if (authToken && authToken.exp > Date.now() + 60000) return Promise.resolve(authToken.token);
+  if (authWaiting) return authWaiting;
+  authWaiting = new Promise(resolve => {
+    const gate = document.getElementById('authGate');
+    const msg  = document.getElementById('authMsg');
+    const btn  = document.getElementById('authBtn');
+    gate.classList.remove('hidden');
+    msg.textContent = `회사 구글 계정(@${AUTH_DOMAIN})으로 로그인해 주세요`;
+    btn.onclick = () => {
+      if (!window.google?.accounts?.oauth2) { msg.textContent = '구글 로그인 모듈을 불러오는 중이에요. 잠시 후 다시 눌러 주세요'; return; }
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: AUTH_CLIENT_ID,
+        scope: AUTH_SCOPE,
+        hd: AUTH_DOMAIN,
+        prompt: '',
+        callback: resp => {
+          if (resp.error || !resp.access_token) { msg.textContent = '로그인하지 못했어요: ' + (resp.error_description || resp.error || '알 수 없는 오류'); return; }
+          _authSaveToken({ token: resp.access_token, exp: Date.now() + (resp.expires_in || 3600) * 1000 });
+          gate.classList.add('hidden');
+          authWaiting = null;
+          resolve(authToken.token);
+        },
+        error_callback: err => {
+          msg.textContent = err?.type === 'popup_closed' ? '로그인 창이 닫혔어요. 다시 눌러 주세요'
+            : err?.type === 'popup_failed_to_open' ? '팝업이 차단됐어요. 브라우저에서 팝업을 허용해 주세요'
+            : '로그인하지 못했어요. 다시 눌러 주세요';
+        },
+      });
+      client.requestAccessToken();
+    };
+  });
+  return authWaiting;
+}
+
+function authReady() {
+  if (!AUTH_CLIENT_ID) return Promise.resolve();
+  _authLoadToken();
+  return getAuthToken();
+}
+
+// 시트 메타 (gid → 탭 이름·크기) 캐시
+const _sheetMeta = {};
+async function _sheetsApi(url, opts, retried) {
+  const token = await getAuthToken();
+  const r = await fetch(url, { signal: opts?.signal, headers: { Authorization: 'Bearer ' + token } });
+  if (r.status === 401 && !retried) { _authSaveToken(null); return _sheetsApi(url, opts, true); }
+  if (!r.ok) {
+    const e = new Error(r.status === 403 || r.status === 404 ? `시트 열람 권한이 없어요 (HTTP ${r.status})` : `HTTP ${r.status}`);
+    e.status = r.status; throw e;
+  }
+  return r.json();
+}
+function _colLetter(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
+function _toCSV(rows) {
+  const w = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const q = v => { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return rows.map(r => { const o = new Array(w); for (let i = 0; i < w; i++) o[i] = q(r[i]); return o.join(','); }).join('\n');
+}
+
+// docs.google.com CSV 내보내기 주소를 받아 fetch처럼 동작 (로그인 모드에서는 Sheets API로 읽어 CSV로 바꿔 줌)
+async function sheetFetch(url, opts) {
+  if (!AUTH_CLIENT_ID) return fetch(url, opts);
+  const m = String(url).match(/spreadsheets\/d\/([^/]+)\/export\?.*gid=(\d+)/);
+  if (!m) return fetch(url, opts);
+  const [, id, gid] = m;
+  try {
+    if (!_sheetMeta[id]) {
+      _sheetMeta[id] = _sheetsApi(`https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`, opts)
+        .catch(e => { delete _sheetMeta[id]; throw e; });
+    }
+    const meta = await _sheetMeta[id];
+    const p = meta.sheets.map(s => s.properties).find(s => String(s.sheetId) === gid);
+    if (!p) throw Object.assign(new Error(`탭을 찾을 수 없어요 (gid ${gid})`), { status: 404 });
+    const title = "'" + p.title.replace(/'/g, "''") + "'";
+    const nRows = p.gridProperties.rowCount, lastCol = _colLetter(p.gridProperties.columnCount);
+    const CHUNK = 25000;
+    const ranges = [];
+    for (let s = 1; s <= nRows; s += CHUNK) ranges.push([s, Math.min(nRows, s + CHUNK - 1)]);
+    // 큰 탭은 나눠서 4개씩 병렬로 읽음
+    const parts = new Array(ranges.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < ranges.length) {
+        const i = next++, [s, e] = ranges[i];
+        const range = encodeURIComponent(`${title}!A${s}:${lastCol}${e}`);
+        const j = await _sheetsApi(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}?majorDimension=ROWS`, opts);
+        const v = j.values || [];
+        if (i < ranges.length - 1) while (v.length < e - s + 1) v.push([]); // 중간 조각은 빈 줄까지 채워 행 위치 유지
+        parts[i] = v;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, ranges.length) }, worker));
+    const rows = parts.flat();
+    while (rows.length && !rows[rows.length - 1].length) rows.pop();
+    const csv = _toCSV(rows);
+    return { ok: true, status: 200, text: async () => csv };
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    console.warn('[시트]', id, gid, e.message);
+    return { ok: false, status: e.status || 0, statusText: e.message, text: async () => { throw e; } };
+  }
+}
+
+// ═══════════════════════════════════════════════════════
 //  CONSTANTS
 // ═══════════════════════════════════════════════════════
 const SHEET_ID_2026 = '1nkKrL8YaudsdjTjIZjDmE5NYoubgcSRIFUObyLiJRlQ';
@@ -1029,7 +1174,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (lt) lt.innerHTML = `<span style="color:#dc2626">초기화 오류: ${e.message}</span><br><button onclick="location.reload()" style="margin-top:10px;padding:8px 16px;background:#3b82f6;color:#fff;border:none;border-radius:6px;cursor:pointer">다시 시도</button>`;
     return;
   }
-  loadData().then((result) => {
+  authReady().then(loadData).then((result) => {
     document.getElementById('loading').classList.add('hidden');
     populateMonthSelects();
     let initHash = window.location.hash.slice(1);
@@ -1066,7 +1211,7 @@ async function loadData() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 20000);
     try {
-      const resp = await fetch(url, { signal: ctrl.signal });
+      const resp = await sheetFetch(url, { signal: ctrl.signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status} (${sheetId})`);
       return await resp.text();
     } finally {
@@ -1079,7 +1224,7 @@ async function loadData() {
     const rocketUrl  = `https://docs.google.com/spreadsheets/d/${SHEET_ID_2026}/export?format=csv&gid=${ROCKET_GID}`;
     const _rc = new AbortController(); const _rt = setTimeout(() => _rc.abort(), 15000);
     const rocketText = await (async () => {
-      try { const r = await fetch(rocketUrl, { signal: _rc.signal }); return r.ok ? await r.text() : Promise.reject(r.status); } finally { clearTimeout(_rt); }
+      try { const r = await sheetFetch(rocketUrl, { signal: _rc.signal }); return r.ok ? await r.text() : Promise.reject(r.status); } finally { clearTimeout(_rt); }
     })();
     const rr = parseCSV(rocketText);
     const hdrRow  = rr[24] || []; // row 25 (0-indexed 24)
@@ -1154,7 +1299,7 @@ async function loadData() {
     const pivotUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID_2026}/export?format=csv&gid=${PIVOT_GID}`;
     const _pc = new AbortController(); const _pt = setTimeout(() => _pc.abort(), 15000);
     const pr = parseCSV(await (async () => {
-      try { const r = await fetch(pivotUrl, { signal: _pc.signal }); return r.ok ? await r.text() : Promise.reject(r.status); } finally { clearTimeout(_pt); }
+      try { const r = await sheetFetch(pivotUrl, { signal: _pc.signal }); return r.ok ? await r.text() : Promise.reject(r.status); } finally { clearTimeout(_pt); }
     })());
 
     // A1 = 기준월, A2 = 기준일 (데이터 마지막 날짜)
@@ -1625,7 +1770,7 @@ async function loadOverseasData() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
-      const r = await fetch(url, { signal: ctrl.signal });
+      const r = await sheetFetch(url, { signal: ctrl.signal });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return await r.text();
     } finally {
@@ -2429,7 +2574,7 @@ async function loadOvrPhData() {
   ovrPhLoading = (async () => {
     try {
       const url = `https://docs.google.com/spreadsheets/d/${IHUB_SHEET_ID}/export?format=csv&gid=${OVR_PH_GID}`;
-      const csv = await fetch(url).then(r => r.ok ? r.text() : Promise.reject('HTTP ' + r.status));
+      const csv = await sheetFetch(url).then(r => r.ok ? r.text() : Promise.reject('HTTP ' + r.status));
       OVR_PH = parseOvrPh(csv);
       return { ok: true };
     } catch(e) {
@@ -4338,7 +4483,7 @@ async function loadInventoryData() {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 20000);
     try {
-      const resp = await fetch(url, { signal: ctrl.signal });
+      const resp = await sheetFetch(url, { signal: ctrl.signal });
       if (!resp.ok) throw new Error(`재고 시트 로드 실패 — HTTP ${resp.status}`);
       return await resp.text();
     } finally {
@@ -5214,7 +5359,7 @@ async function loadOvrSalesData() {
   ovrSalesLoading = (async () => {
     try {
       const url = `https://docs.google.com/spreadsheets/d/${IHUB_SHEET_ID}/export?format=csv&gid=${OVR_2026_GID}`;
-      const csv = await fetch(url).then(r => r.ok ? r.text() : Promise.reject('HTTP '+r.status));
+      const csv = await sheetFetch(url).then(r => r.ok ? r.text() : Promise.reject('HTTP '+r.status));
       OVR_DATA = parseOverseasSheet(csv);
       ovrSalesLoaded = true;
       return { ok: true };
@@ -5237,7 +5382,7 @@ async function loadOvrQtyData() {
     try {
       const entries = await Promise.all(Object.entries(OVR_QTY_GIDS).map(async ([key, gid]) => {
         const url = `https://docs.google.com/spreadsheets/d/${IHUB_SHEET_ID}/export?format=csv&gid=${gid}`;
-        const csv = await fetch(url).then(r => r.ok ? r.text() : Promise.reject('HTTP '+r.status));
+        const csv = await sheetFetch(url).then(r => r.ok ? r.text() : Promise.reject('HTTP '+r.status));
         return [key, parseOvrQtyPivot(csv)];
       }));
       OVR_QTY = Object.fromEntries(entries);
@@ -5389,7 +5534,7 @@ async function loadMonthlyReportData() {
         const timer = setTimeout(() => ctrl.abort(), 90000);
         let csv;
         try {
-          const resp = await fetch(
+          const resp = await sheetFetch(
             `https://docs.google.com/spreadsheets/d/${RAW_SALES_ID}/export?format=csv&gid=${RAW_SALES_GID}`,
             { signal: ctrl.signal }
           );
@@ -5469,7 +5614,7 @@ async function loadMonthlyReportData() {
     // 쿠팡: raw 시트엔 마켓플레이스(우리 창고 출고)만 있어 '로켓그로스 raw' 탭(판매자배송 + 로켓그로스)으로 대체
     if (bqOk && !COUPANG_ROWS) {
       try {
-        const resp = await fetch(`https://docs.google.com/spreadsheets/d/${RAW_SALES_ID}/export?format=csv&gid=${COUPANG_RAW_GID}`);
+        const resp = await sheetFetch(`https://docs.google.com/spreadsheets/d/${RAW_SALES_ID}/export?format=csv&gid=${COUPANG_RAW_GID}`);
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const rows = parseCSV(await resp.text());
         const hdr = rows[0].map(h => String(h||'').replace(/\n/g,' ').trim());
