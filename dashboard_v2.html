@@ -4846,7 +4846,7 @@ function renderInvKPI() {
     return s + parseInvNum(r['제품단가(VAT-)']) * parseInvNum(r['재고수량']);
   }, 0);
 
-  const alarmCount  = rows.filter(r => r['발주알람']?.trim() === '발주필요' && !ALARM_EXCLUDE.has(r['품목명']?.trim()) && r['품번']?.trim()).length;
+  const alarmCount  = rows.filter(r => r['발주알람']?.trim() === '발주필요' && !ALARM_EXCLUDE.has(r['품목명']?.trim()) && r['품번']?.trim() && !(r['구분'] || '').includes('일시중지')).length;
   // 소비기한 12개월 이내
   const expCount    = rows.filter(r => {
     const exp = parseInvDate(r['소비기한']);
@@ -4878,9 +4878,9 @@ function invKpiCard(label, val, unit, color) {
 function renderOrderAlarm() {
   const today     = new Date(); today.setHours(0, 0, 0, 0);
   const GRADE_D   = { A: 150, B: 120, C: 100 };
-  // 품번 없는 행 = 신규 상품(입고 전) → 발주 필요에서 제외
+  // 품번 없는 행 = 신규 상품(입고 전), 구분(AJ열)에 일시중지 → 발주 필요에서 제외
   const alarmRows = INV_ROWS.filter(r =>
-    r['발주알람']?.trim() === '발주필요' && !ALARM_EXCLUDE.has(r['품목명']?.trim()) && r['품번']?.trim()
+    r['발주알람']?.trim() === '발주필요' && !ALARM_EXCLUDE.has(r['품목명']?.trim()) && r['품번']?.trim() && !(r['구분'] || '').includes('일시중지')
   );
 
   document.getElementById('invAlarmCount').textContent = alarmRows.length ? `${alarmRows.length}건` : '';
