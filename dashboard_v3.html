@@ -145,6 +145,7 @@ tr.row-hl td{background:#fefce8;font-weight:600}
 /* ── 채널별 분석 ── */
 .nav-grandchild.cv-child{padding-left:46px}
 .cv-tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:16px}
+.cv-tiles.c4{grid-template-columns:repeat(4,1fr)}
 .cv-tile{background:#fff;border-radius:14px;padding:14px;box-shadow:0 1px 3px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.04);display:flex;flex-direction:column;gap:4px;min-width:0}
 .cv-tile span{font-size:12px;color:#64748b}
 .cv-tile b{font-size:20px;color:#1e293b;letter-spacing:-.02em;white-space:nowrap}
@@ -160,7 +161,7 @@ tr.row-hl td{background:#fefce8;font-weight:600}
 .cv-sort{cursor:pointer;color:#1d4ed8}
 .cv-info{font-size:12px;color:#475569;background:#e8eef7;border-radius:10px;padding:10px 14px;margin-bottom:16px}
 @media(max-width:1100px){.cv-tiles{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:768px){.cv-tiles{grid-template-columns:repeat(2,1fr)}.cv-grid2,.cv-grid2.even{grid-template-columns:1fr}.cv-title{flex-wrap:wrap}.cv-tbl{min-width:max-content}}
+@media(max-width:768px){.cv-tiles,.cv-tiles.c4{grid-template-columns:repeat(2,1fr)}.cv-grid2,.cv-grid2.even{grid-template-columns:1fr}.cv-title{flex-wrap:wrap}.cv-tbl{min-width:max-content}}
 
 /* ── Heatmap ── */
 .heatmap-wrap{overflow-x:auto;padding-bottom:4px;width:fit-content;max-width:100%}
@@ -706,6 +707,7 @@ tr.alarm-yellow:hover td{background:#fef08a!important}
     <div class="nav-children open" id="navChildrenSales">
       <div class="nav-child" data-page="monthly-report">국내</div>
       <div class="nav-grandchild cv-child" data-ch="smartstore" onclick="navToChannel('smartstore')">스마트스토어</div>
+      <div class="nav-grandchild cv-child" data-ch="coupang" onclick="navToChannel('coupang')">쿠팡</div>
       <div class="nav-child" data-page="overseas-sales">해외</div>
     </div>
 
@@ -5408,6 +5410,7 @@ function renderOrderTimeline() {
 // ═══════════════════════════════════════════════════════
 let mrLoadStatus  = null; // { bqOk, ihubOk }
 let mrRawLoaded   = false;
+let COUPANG_ALL = null;   // 쿠팡 전용 탭 전체(지난해·매출 0원 포함) — 쿠팡 채널 화면용
 let COUPANG_ROWS  = null;   // 로켓그로스 raw 탭 → ROWS 형식 (로드 실패 시 null → raw 쿠팡 그대로 사용)
 // 판매분석 > 국내용 행: raw 쿠팡(마켓플레이스만)을 빼고 로켓그로스 raw 탭으로 대체
 function mrRowsWithCoupang() {
@@ -5697,16 +5700,22 @@ async function loadMonthlyReportData() {
         const pn = v => { const n = parseFloat(String(v??'').replace(/[,\s₩]/g,'')); return isNaN(n) ? 0 : n; };
         const brandOf = {}; ROWS.forEach(r => { if (r.prod && r.brand && !brandOf[r.prod]) brandOf[r.prod] = r.brand; });
         const years = new Set(ROWS.map(r => r.year)); // raw 시트에 있는 연도만
-        COUPANG_ROWS = rows.slice(1).map(r => ({
+        const px = (r, name) => { const i = ix(name); return i >= 0 ? pn(r[i]) : 0; }, iNote = ix('비고');
+        COUPANG_ALL = rows.slice(1).map(r => ({
           ch: '쿠팡', dist: '1.일반', brand: brandOf[String(r[iProd]||'').trim()] || '',
           year: parseInt(r[iY]) || 0, month: parseInt(r[iM]) || 0, day: 0, week: 0,
           prod: String(r[iProd]||'').trim(), qty: pn(r[iQty]), rev: pn(r[iRev]), fqty: pn(r[iFq]),
           cid: '', ord: iOrd >= 0 ? pn(r[iOrd]) : 0, ph: '', pack: iPack >= 0 ? pn(r[iPack]) : 0,
           category: '', exclude: '', way: iWay >= 0 ? String(r[iWay]||'').trim() : '',
-        })).filter(r => r.rev !== 0 && years.has(r.year) && r.month >= 1 && r.month <= 12);
+          // 로켓그로스는 묶음 옵션도 시트 '구성'이 1이라 옵션명의 'N개'로 읽음 (구성별 표에만 사용)
+          unit: Math.max(iPack >= 0 ? pn(r[iPack]) : 0, String(r[iWay]||'').trim() === '로켓그로스' ? parseInt((String(r[ix('옵션명')]||'').match(/(\d+)\s*개(?!월)/) || [])[1]) || 0 : 0),
+          visit: px(r,'방문자'), view: px(r,'조회'), gross: px(r,'총 매출(원)'), cancel: Math.abs(px(r,'총 취소 금액')),
+          asof: iNote >= 0 ? parseInt((String(r[iNote]||'').match(/~\s*(\d+)\s*일/) || [])[1]) || 0 : 0,   // 비고 '~27일' = 27일까지 자료
+        })).filter(r => r.year > 0 && r.month >= 1 && r.month <= 12);
+        COUPANG_ROWS = COUPANG_ALL.filter(r => r.rev !== 0 && years.has(r.year));
         console.log(`[MR] 로켓그로스 raw ${COUPANG_ROWS.length}건 (쿠팡)`);
       } catch(e) {
-        COUPANG_ROWS = null;
+        COUPANG_ROWS = COUPANG_ALL = null;
         console.warn('[MR] 로켓그로스 raw 로드 실패 — raw 쿠팡(마켓플레이스) 사용:', e.message || e);
       }
     }
@@ -6283,6 +6292,8 @@ function mrPage(pg) {
 // ═══════════════════════════════════════════════════════
 const CV_CHANNELS = {
   smartstore: { ch:'스마트스토어', key:'ss', base: r => r.dist === '1.일반', baseLabel:'일반 판매 기준 (공구 제외)' },
+  // 쿠팡은 매출 raw를 쓰지 않고 '로켓그로스 raw' 탭(판매자배송 + 로켓그로스)만 사용. 월 단위 자료라 일별 없음
+  coupang:    { ch:'쿠팡', key:'coupang', base: () => true, baseLabel:'쿠팡 전용 자료 기준 (판매자배송 + 로켓그로스)', monthly:true, fromYear:2025, rows: () => COUPANG_ALL || [] },
 };
 let cvView = { slug:'smartstore', year:0, month:null };   // year 0 = 데이터가 있는 최근 달, month 0 = 연간 전체
 let cvSort = 'cur';                                       // 상품표 정렬: cur 매출 | diff 증감액 | qty 판매량
@@ -6300,7 +6311,7 @@ function cvParseHash(h) {
   cvView.month = cvView.year && m >= 0 && m <= 12 ? m : null;
 }
 function navToChannel(slug) {
-  cvView.slug = slug;
+  cvView.slug = slug; cvSort = 'cur';
   switchPage('channel');
   document.getElementById('sidebar').classList.remove('open');
   document.getElementById('overlay').style.display = '';
@@ -6318,7 +6329,7 @@ async function renderChannelView() {
   if (!mrLoaded) { spin.style.display = ''; body.innerHTML = ''; }
   const status = await loadMonthlyReportData().catch(() => ({ bqOk:false }));
   spin.style.display = 'none';
-  const chRows = status?.bqOk === false ? [] : mrRowsWithCoupang().filter(r => r.ch === cfg.ch && r.month >= 1 && r.month <= 12);
+  const chRows = status?.bqOk === false ? [] : (cfg.rows ? cfg.rows() : mrRowsWithCoupang()).filter(r => r.ch === cfg.ch && r.month >= 1 && r.month <= 12);
   const all = chRows.filter(cfg.base);
   if (!all.length) {
     body.innerHTML = '<div class="card" style="text-align:center;color:#94a3b8;padding:30px">판매 데이터를 불러오지 못했습니다. 새로고침해 주세요.</div>';
@@ -6329,7 +6340,7 @@ async function renderChannelView() {
   const ymKey = (y, m) => y * 100 + m, dimOf = (y, m) => new Date(y, m, 0).getDate();
   const buckets = {};
   all.forEach(r => (buckets[ymKey(r.year, r.month)] ||= []).push(r));
-  const keys = Object.keys(buckets).map(Number).sort((a,b) => a-b), lastKey = keys[keys.length-1];
+  const keys = Object.keys(buckets).map(Number).filter(k => k >= (cfg.fromYear || 0) * 100).sort((a,b) => a-b), lastKey = keys[keys.length-1];
   if (!cvView.year || !keys.some(k => Math.floor(k/100) === cvView.year)) { cvView.year = Math.floor(lastKey/100); cvView.month = lastKey % 100; }
   if (cvView.month && !buckets[ymKey(cvView.year, cvView.month)]) cvView.month = 0;
   const Y = cvView.year, M = cvView.month || 0;
@@ -6341,8 +6352,6 @@ async function renderChannelView() {
     keys.filter(k => Math.floor(k/100) === y).map(k => k % 100).reverse().map(m =>
       `<option value="${y}-${m}" ${y===Y && m===M ? 'selected' : ''}>${y}년 ${m}월</option>`).join('')).join('');
   document.getElementById('cvNote').textContent = cfg.baseLabel;
-  document.getElementById('pageMeta').textContent = '데이터 기준: ' + mrRawDate;
-
   // ── 계산 ──
   const sum = (rows, f) => rows.reduce((s,r) => s + (r[f] || 0), 0);
   const pivY = PIVOT_DATE?.y || null;
@@ -6351,15 +6360,18 @@ async function renderChannelView() {
     : (y - 1 === 2025 ? PIVOT_DATA?.prev2025?.[cfg.key]?.monthly?.[m] || 0 : 0);
   const stat = (y, m) => {
     const rows = buckets[ymKey(y, m)] || [], dim = dimOf(y, m);
-    const last = ymKey(y, m) === lastKey ? rows.reduce((mx,r) => Math.max(mx, r.day || 0), 0) || dim : dim;
+    const last = ymKey(y, m) === lastKey ? Math.min(dim, rows.reduce((mx,r) => Math.max(mx, (cfg.monthly ? r.asof : r.day) || 0), 0) || dim) : dim;
     const rev = sum(rows, 'rev'), ord = sum(rows, 'ord'), qty = rows.reduce((s,r) => s + (r.fqty || r.qty || 0), 0);
     const ratio = dim / last;
     return { y, m, rows, days:last, dim, est: last < dim, ratio, rev, ord, qty, pj: rev * ratio, ordPj: ord * ratio, qtyPj: qty * ratio,
-      day: rev / last, aov: ord ? rev / ord : 0, ad: pv('ad', y, m), ly: lyRev(y, m), promo: y === pivY ? PIVOT_DATA?.[cfg.key]?.promo?.[m] || '' : '' };
+      day: rev / last, aov: ord ? rev / ord : 0, ad: pv('ad', y, m), ly: lyRev(y, m), promo: y === pivY ? PIVOT_DATA?.[cfg.key]?.promo?.[m] || '' : '',
+      visit: sum(rows, 'visit'), view: sum(rows, 'view'), gross: sum(rows, 'gross'), cancel: sum(rows, 'cancel') };
   };
+  const lastSt = stat(Math.floor(lastKey/100), lastKey % 100), p2 = v => String(v).padStart(2,'0');
+  document.getElementById('pageMeta').textContent = '데이터 기준: ' + (cfg.monthly ? `${lastSt.y}.${p2(lastSt.m)}.${p2(lastSt.days)}` : mrRawDate);
   const data = months.map(m => stat(Y, m));
-  const total = data.reduce((a,d) => { ['rev','ord','qty','pj','ordPj','qtyPj','days','ad','ly'].forEach(f => a[f] += d[f]); a.est ||= d.est; return a; },
-    { rev:0, ord:0, qty:0, pj:0, ordPj:0, qtyPj:0, days:0, ad:0, ly:0, est:false });
+  const total = data.reduce((a,d) => { ['rev','ord','qty','pj','ordPj','qtyPj','days','ad','ly','visit','view','gross','cancel'].forEach(f => a[f] += d[f]); if (d.ly) a.pjLy += d.pj; a.est ||= d.est; return a; },
+    { rev:0, ord:0, qty:0, pj:0, ordPj:0, qtyPj:0, days:0, ad:0, ly:0, visit:0, view:0, gross:0, cancel:0, pjLy:0, est:false });
   total.day = total.rev / total.days; total.aov = total.ord ? total.rev / total.ord : 0;
   const cur = M ? data.find(d => d.m === M) : total;
   const pY = M === 1 ? Y-1 : Y, pM = M === 1 ? 12 : M-1;
@@ -6387,7 +6399,7 @@ async function renderChannelView() {
     <div class="kd-hero-chip">국내 ${cfg.ch} · ${Y}년 ${M ? M + '월' : '전체'}${cur.promo ? ' · ' + cur.promo : ''}</div>
     <div class="kd-hero-value num">${(cur.rev/1e8).toFixed(2)}<span class="kd-hero-unit">억원</span></div>
     <div class="kd-hero-note">${est ? `예상 마감 ${mon(cur.pj)}${M ? ` · 1~${cur.days}일 실적 기준` : ''}` : '마감 실적'}</div>
-    <div class="mr-hero-cmp">${M ? `전월비${estTag} ${pct(cur.pj, prev?.rev)}<span class="sep">·</span>` : ''}전년비${estTag} ${pct(cur.pj, cur.ly)}</div>
+    <div class="mr-hero-cmp">${M ? `전월비${estTag} ${pct(cur.pj, prev?.rev)}<span class="sep">·</span>` : ''}전년비${estTag} ${pct(cur.pjLy ?? cur.pj, cur.ly)}</div>
   </div>
   ${annT ? `<div class="kd-hero-goal mr-hero-cum">
     <div class="kd-hero-goal-label">${M ? `1~${M}월` : Y + '년'} 누적 / 연간 목표 ${K.fmt(annT)} 대비</div>
@@ -6406,19 +6418,33 @@ async function renderChannelView() {
     ${tile('광고비 비중', adR === null ? '—' : adR.toFixed(1) + '%', adR !== null && adP !== null && !est ? `전월 ${adP.toFixed(1)}%` : est && M && adR !== null ? '입력 중일 수 있음' : '&nbsp;', '광고비 ÷ 매출')}
   </section>`;
 
+  // 1-2) 쿠팡: 방문·전환·취소·판매방식
+  const T = !!cfg.monthly, WAYS = ['로켓그로스','판매자배송'];
+  const wayRev = (rs, w) => sum(rs.filter(r => r.way === w), 'rev');
+  const rowsSel = M ? cur.rows : data.flatMap(d => d.rows);
+  const pp = (c, p) => M && c !== null && p !== null ? `전월 ${p.toFixed(1)}%` : '&nbsp;';
+  const ratio = (a, b) => a && b ? a / b * 100 : null, p1 = v => v === null ? '—' : v.toFixed(1) + '%';
+  const cv = d => d ? ratio(d.ord, d.view) : null, cc = d => d ? ratio(d.cancel, d.gross) : null, rk = (d, rs) => d ? ratio(wayRev(rs, '로켓그로스'), d.rev) : null;
+  const tiles2 = !T ? '' : `<section class="cv-tiles c4">
+    ${tile('방문자', cnt(cur.visit,'명'), vs(cur.visit * (cur.ratio || 1), prev?.visit, estTag), '옵션별 방문자 합계')}
+    ${tile('구매전환율', p1(cv(cur)), pp(cv(cur), cv(prev)), '주문 ÷ 조회')}
+    ${tile('취소금액', mon(cur.cancel), `취소율 ${p1(cc(cur))}` + (M && prev ? ` · 전월 ${p1(cc(prev))}` : ''), '취소금액 ÷ 취소 전 매출')}
+    ${tile('로켓그로스 비중', p1(rk(cur, rowsSel)), pp(rk(cur, rowsSel), rk(prev, prev?.rows || [])), '쿠팡 매출 중')}
+  </section>`;
+
   // 2) 월별 흐름
   const flowRow = (d, label, cls, m) => `<tr class="mr-flow-row ${cls}" onclick="cvSet({month:${m}})">${tds([
-    label, mon(d.rev) + (d.est ? `<small>예상 ${mon(d.pj)}</small>` : ''), mon(d.day), d.mom ?? '—', pct(d.pj, d.ly), cnt(d.ord,'건'), won(d.aov), cnt(d.qty,'개'), mon(d.ad), rate(d.ad, d.rev), d.promo || '']) }</tr>`;
+    label, mon(d.rev) + (d.est ? `<small>예상 ${mon(d.pj)}</small>` : ''), mon(d.day), d.mom ?? '—', pct(d.pjLy ?? d.pj, d.ly), cnt(d.ord,'건'), won(d.aov), cnt(d.qty,'개'), mon(d.ad), rate(d.ad, d.rev), ...(T ? [cnt(d.visit,'명'), p1(cv(d)), p1(cc(d))] : [d.promo || ''])]) }</tr>`;
   data.forEach((d, i) => { const p = i ? data[i-1] : (d.m === 1 && buckets[ymKey(Y-1, 12)] ? stat(Y-1, 12) : null); d.mom = p && (p.m === d.m-1 || d.m === 1) ? pct(d.pj, p.rev) : pct(0, 0); });
   const flow = card('월별 흐름', `<div style="height:220px;margin-bottom:14px"><canvas id="cvFlow"></canvas></div>` +
-    table(['월','매출','일평균','전월비','전년비','주문수','객단가','판매량','광고비','광고비 비중','프로모션'],
+    table(['월','매출','일평균','전월비','전년비','주문수','객단가','판매량','광고비','광고비 비중', ...(T ? ['방문자','전환율','취소율'] : ['프로모션'])],
       data.map(d => flowRow(d, d.m + '월', d.m === M ? 'on' : '', d.m)).join('') + flowRow({ ...total, mom:'—' }, Y + '년 전체', 'mr-flow-sum' + (!M ? ' on' : ''), 0)),
     '월을 누르면 그 달로 바뀝니다' + (total.est ? ' · 진행 중인 달의 증감은 예상 마감 기준' : ''));
 
   // 3) 일별 + 요일별
   const rows = M ? cur.rows : data.flatMap(d => d.rows);
   const WD = ['일','월','화','수','목','금','토'], wd = WD.map(() => ({ rev:0, n:0 }));
-  (M ? [cur] : data).forEach(d => {
+  if (!T) (M ? [cur] : data).forEach(d => {
     const by = Array(d.dim + 1).fill(0);
     d.rows.forEach(r => { if (r.day >= 1 && r.day <= d.dim) by[r.day] += r.rev; });
     d.by = by;
@@ -6426,12 +6452,22 @@ async function renderChannelView() {
   });
   const wdAvg = wd.map(w => w.n ? w.rev / w.n : 0);
   const wdHtml = card('요일별 하루 평균 매출', '<div style="height:220px"><canvas id="cvWeek"></canvas></div>', M ? `${M}월` : `${Y}년 전체`);
-  const daily = M ? `<div class="cv-grid2">${card(`${M}월 일별 매출`, '<div style="height:220px"><canvas id="cvDaily"></canvas></div>', '연한 막대 = 토·일')}${wdHtml}</div>` : wdHtml;
+  // 쿠팡은 일별 대신 판매방식 비교
+  const wayCard = () => {
+    const lyB = M ? buckets[ymKey(Y-1, M)] : months.every(m => buckets[ymKey(Y-1, m)]) ? months.flatMap(m => buckets[ymKey(Y-1, m)]) : null;
+    const pjOf = w => M ? wayRev(cur.rows, w) * cur.ratio : data.reduce((s,d) => s + wayRev(d.rows, w) * d.ratio, 0);
+    const line = w => { const rs = rowsSel.filter(r => r.way === w), v = sum(rs,'rev'), o = sum(rs,'ord');
+      return `<tr>${tds([w, mon(v), rate(v, cur.rev), ...(M ? [prev ? pct(pjOf(w), wayRev(prev.rows, w)) : '—'] : []), lyB ? pct(pjOf(w), wayRev(lyB, w)) : '—', cnt(o,'건'), won(o ? v/o : 0), cnt(sum(rs,'visit'),'명'), p1(ratio(o, sum(rs,'view'))), p1(ratio(sum(rs,'cancel'), sum(rs,'gross')))])}</tr>`; };
+    return card('판매방식 비교 (로켓그로스 · 판매자배송)', `<div style="height:220px;margin-bottom:14px"><canvas id="cvWay"></canvas></div>` +
+      table(['판매방식','매출','비중', ...(M ? [`전월비${estTag}`] : []), `전년비${estTag}`,'주문수','객단가','방문자','전환율','취소율'], WAYS.map(line).join('')),
+      `표는 ${M ? M + '월' : Y + '년 전체'} · 쿠팡 자료는 월 단위라 일별·요일별은 없습니다`);
+  };
+  const daily = T ? wayCard() : M ? `<div class="cv-grid2">${card(`${M}월 일별 매출`, '<div style="height:220px"><canvas id="cvDaily"></canvas></div>', '연한 막대 = 토·일')}${wdHtml}</div>` : wdHtml;
 
   // 4) 상품별
   const prods = {};
-  const addP = (rs, f, k=1) => rs.forEach(r => { const p = prods[r.prod || '기타'] ||= { prod:r.prod || '기타', brand:r.brand, cur:0, qty:0, prev:0, pj:0 };
-    if (f === 'cur') { p.cur += r.rev; p.pj += r.rev * k; p.qty += r.fqty || r.qty || 0; } else p.prev += r.rev; });
+  const addP = (rs, f, k=1) => rs.forEach(r => { const p = prods[r.prod || '기타'] ||= { prod:r.prod || '기타', brand:r.brand, cur:0, qty:0, prev:0, pj:0, visit:0, view:0, ord:0 };
+    if (f === 'cur') { p.cur += r.rev; p.pj += r.rev * k; p.qty += r.fqty || r.qty || 0; p.visit += r.visit || 0; p.view += r.view || 0; p.ord += r.ord || 0; } else p.prev += r.rev; });
   addP(rows, 'cur', M ? cur.ratio : 1); if (prev) addP(prev.rows, 'prev');
   const plist = Object.values(prods);
   plist.forEach(p => p.diff = p.pj - p.prev);
@@ -6443,23 +6479,23 @@ async function renderChannelView() {
     ${movers([...plist].filter(p => p.diff < 0).sort((a,b) => a.diff - b.diff).slice(0,5), '매출이 줄어든 상품')}</div>`;
   const sh = (k, label) => `<a class="cv-sort" onclick="cvSetSort('${k}')">${label}${cvSort === k ? ' ▼' : ''}</a>`;
   const prodHtml = card('상품별 성과', `<div class="cv-scroll">${table(
-    ['상품명','브랜드', sh('cur','매출'), '비중', sh('qty','판매량'), ...(prev ? [`${pM}월 매출`, `전월비${estTag}`, sh('diff','증감액' + estTag)] : [])],
-    sorted.map(p => `<tr>${tds([p.prod, p.brand || '', mon(p.cur), rate(p.cur, cur.rev), cnt(p.qty,'개'),
+    ['상품명','브랜드', sh('cur','매출'), '비중', sh('qty','판매량'), ...(T ? [sh('visit','방문자'), '전환율'] : []), ...(prev ? [`${pM}월 매출`, `전월비${estTag}`, sh('diff','증감액' + estTag)] : [])],
+    sorted.map(p => `<tr>${tds([p.prod, p.brand || '', mon(p.cur), rate(p.cur, cur.rev), cnt(p.qty,'개'), ...(T ? [cnt(p.visit,'명'), p1(ratio(p.ord, p.view))] : []),
       ...(prev ? [mon(p.prev), !p.prev ? '<span class="up">신규</span>' : p.cur ? pct(p.pj, p.prev) : '<span class="down">판매 없음</span>', `<span class="${p.diff >= 0 ? 'up' : 'down'}">${signed(p.diff)}</span>`] : [])])}</tr>`).join(''))}</div>`,
     `${sorted.length}개 상품 · 제목을 누르면 정렬`);
 
   // 5) 구성별 (네이버는 시트 '구성' 열이 1이라 최종 수량으로 구분)
-  const packOf = rs => { const o = {}, t = sum(rs, 'rev'); rs.forEach(r => { const q = Math.round(r.fqty || r.qty || 0), k = q >= 1 && q <= 4 ? q : 5; const e = o[k] ||= { k, n:0, qty:0, rev:0 }; e.n++; e.qty += q; e.rev += r.rev; }); Object.values(o).forEach(e => e.sh = t ? e.rev / t * 100 : 0); return o; };
+  const packOf = rs => { const o = {}, t = sum(rs, 'rev'); rs.forEach(r => { if (!r.rev) return; const q = T ? r.qty * (r.unit || 1) : Math.round(r.fqty || r.qty || 0), u = T ? r.unit : q, k = u >= 1 && u <= 4 ? u : 5; const e = o[k] ||= { k, n:0, qty:0, rev:0 }; e.n += T ? r.qty : 1; e.qty += q; e.rev += r.rev; }); Object.values(o).forEach(e => e.sh = t ? e.rev / t * 100 : 0); return o; };
   const pk = packOf(rows), pkP = prev ? packOf(prev.rows) : {};
   const packHtml = card('구성별 매출 (한 번에 산 개수)', table(['구성','구매 건수','매출','비중', ...(prev ? [`${pM}월 비중`] : []), '1개당 평균가'],
     Object.values(pk).sort((a,b) => a.k - b.k).map(e => `<tr>${tds([e.k === 5 ? '5개 이상' : e.k + '개', cnt(e.n,'건'), mon(e.rev), e.sh.toFixed(1) + '%', ...(prev ? [pkP[e.k] ? pkP[e.k].sh.toFixed(1) + '%' : '—'] : []), won(e.rev / e.qty)])}</tr>`).join('')),
-    '구매 건수 = 상품 단위');
+    T ? '구매 건수 = 쿠팡 판매량 · 로켓그로스는 옵션명의 개수 기준' : '구매 건수 = 상품 단위');
 
   // 공구분 안내
   const other = chRows.filter(r => !cfg.base(r) && r.year === Y && (!M || r.month === M));
   const otherHtml = other.length ? `<div class="cv-info">이 채널의 공구 등 일반 외 매출 ${mon(sum(other, 'rev'))}(${cnt(sum(other, 'ord'), '건')})은 위 숫자에 넣지 않았습니다.</div>` : '';
 
-  body.innerHTML = hero + tiles + otherHtml + flow + daily + moverHtml + prodHtml + packHtml;
+  body.innerHTML = hero + tiles + tiles2 + otherHtml + flow + daily + moverHtml + prodHtml + packHtml;
 
   // ── 차트 ──
   const ax = { y:{ beginAtZero:true, ticks:{ callback: v => mon(v), font:{size:10} }, grid:{ color:'rgba(0,0,0,.04)' } }, x:{ grid:{ display:false }, ticks:{ font:{size:10} } } };
@@ -6468,6 +6504,11 @@ async function renderChannelView() {
     { type:'bar', label:`${Y}년`, data: data.map(d => d.rev), borderRadius:3, order:2, backgroundColor: data.map(d => !M || d.m === M ? '#1d3f72' : '#b9c7da') },
     ...(data.some(d => d.ly) ? [{ type:'line', label:`${Y-1}년`, data: data.map(d => d.ly || null), borderColor:'#e08a3c', backgroundColor:'#e08a3c', borderWidth:2, pointRadius:3, tension:.2, order:1 }] : []) ] },
     options: opt(true, { onClick: (e, els) => { if (els.length) cvSet({ month: data[els[0].index].m }); } }) });
+  if (T) {
+    const wc = { '로켓그로스':'#1d3f72', '판매자배송':'#e08a3c' };
+    mkChart('cvWay', { type:'bar', data:{ labels: data.map(d => d.m + '월'), datasets: WAYS.map(w => ({ label:w, data: data.map(d => wayRev(d.rows, w)), backgroundColor:wc[w], borderRadius:3 })) }, options: opt(true) });
+    return;
+  }
   if (M) mkChart('cvDaily', { type:'bar', data:{ labels: Array.from({length:cur.dim}, (_,i) => i+1), datasets:[{ label:'매출', borderRadius:3,
     data: cur.by.slice(1).map((v,i) => i < cur.days ? v : null), backgroundColor: cur.by.slice(1).map((_,i) => [0,6].includes(new Date(Y, M-1, i+1).getDay()) ? '#b9c7da' : '#1d3f72') }] },
     options: opt(false, { plugins:{ legend:{ display:false }, tooltip:{ callbacks:{ title: c => `${M}/${c[0].label} (${WD[new Date(Y, M-1, +c[0].label).getDay()]})`, label: c => won(c.raw) } } } }) });
