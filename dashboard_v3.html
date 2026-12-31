@@ -1345,7 +1345,9 @@ async function loadData() {
     const pivM  = parseInt(String((pr[0]  || [])[0] || '').trim());
     const pivDy = parseInt(String((pr[1]  || [])[0] || '').trim());
     if (!isNaN(pivM) && !isNaN(pivDy) && pivM >= 1 && pivM <= 12 && pivDy >= 1 && pivDy <= 31) {
-      PIVOT_DATE = { y: 2026, m: pivM, dy: pivDy };
+      // 이 탭은 2026년 자료. 기준일은 raw 마지막 행이라 새해 매출이 쌓이면 1월로 돌아가므로, 해가 바뀐 뒤 12월이 아니면 2026년 마감으로 본다
+      const pivClosed = new Date().getFullYear() > 2026 && pivM < 12;
+      PIVOT_DATE = pivClosed ? { y: 2026, m: 12, dy: 31 } : { y: 2026, m: pivM, dy: pivDy };
     }
     console.log('[PIVOT] A1/A2 기준일:', PIVOT_DATE);
 
@@ -2571,10 +2573,10 @@ function toggleOvrGongu() {}
 function applyOvrGonguState() {}
 
 function updateMetaText() {
-  const n = getNow();
-  const lastDay = ROWS.filter(r=>r.year===n.y).reduce((m,r)=>Math.max(m,r.month*100+r.day),0);
-  const lm = Math.floor(lastDay/100), ld = lastDay%100;
-  return `데이터 기준: ${n.y}.${String(lm||n.m).padStart(2,'0')}.${String(ld||n.dy).padStart(2,'0')}`;
+  // 자료의 마지막 날짜. 매출 원본을 아직 안 읽었으면 시트 기준일, 둘 다 없으면 오늘
+  const last = ROWS.reduce((m,r)=>Math.max(m,r.year*10000+r.month*100+(r.day||0)),0);
+  const n = last && last%100 ? { y:Math.floor(last/10000), m:Math.floor(last/100)%100, dy:last%100 } : getKpiNow();
+  return `데이터 기준: ${n.y}.${String(n.m).padStart(2,'0')}.${String(n.dy).padStart(2,'0')}`;
 }
 
 const EMPTY_PAGES = new Set(['smartstore','cafe24','products']);
