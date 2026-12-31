@@ -143,7 +143,6 @@ tr.row-hl td{background:#fefce8;font-weight:600}
 .link:hover{text-decoration:underline}
 
 /* ── 채널별 분석 ── */
-.cv-nav-label{padding:8px 12px 4px 34px;margin:1px 8px;font-size:12px;color:#6b7280}
 .nav-grandchild.cv-child{padding-left:46px}
 .cv-tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:16px}
 .cv-tile{background:#fff;border-radius:14px;padding:14px;box-shadow:0 1px 3px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.04);display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -706,9 +705,8 @@ tr.alarm-yellow:hover td{background:#fef08a!important}
     </li>
     <div class="nav-children open" id="navChildrenSales">
       <div class="nav-child" data-page="monthly-report">국내</div>
-      <div class="nav-child" data-page="overseas-sales">해외</div>
-      <div class="cv-nav-label">채널별</div>
       <div class="nav-grandchild cv-child" data-ch="smartstore" onclick="navToChannel('smartstore')">스마트스토어</div>
+      <div class="nav-child" data-page="overseas-sales">해외</div>
     </div>
 
     <!-- 재고관리 -->
@@ -1575,7 +1573,7 @@ function mkChart(id, cfg) {
 // ═══════════════════════════════════════════════════════
 //  NAV / PAGE SWITCHING
 // ═══════════════════════════════════════════════════════
-const PAGE_TITLES = {kpi:'', channel:'채널 분석', sales:'판매분석', 'monthly-report':'국내 PB브랜드 매출 현황', 'overseas-sales':'해외 상품 매출 현황', smartstore:'스마트스토어', cafe24:'카페24', products:'상품매출', inventory:'재고관리'};
+const PAGE_TITLES = {kpi:'', channel:'국내 채널 매출 현황', sales:'판매분석', 'monthly-report':'국내 PB브랜드 매출 현황', 'overseas-sales':'해외 상품 매출 현황', smartstore:'스마트스토어', cafe24:'카페24', products:'상품매출', inventory:'재고관리'};
 
 
 function toggleNavGroup(childrenId) {
@@ -6278,7 +6276,7 @@ function mrPage(pg) {
 }
 
 // ═══════════════════════════════════════════════════════
-//  채널별 분석 — 공통 화면 1개 + 채널별 설정
+//  국내 채널별 분석 (해외 채널 매출은 포함하지 않음) — 공통 화면 1개 + 채널별 설정
 //  채널 추가 = CV_CHANNELS 에 한 줄 + 사이드바 메뉴 한 줄
 // ═══════════════════════════════════════════════════════
 const CV_CHANNELS = {
@@ -6314,7 +6312,7 @@ function cvSetSort(k) { cvSort = k; renderChannelView(); }
 
 async function renderChannelView() {
   const cfg = CV_CHANNELS[cvView.slug], body = document.getElementById('cvBody'), spin = document.getElementById('cvSpinner');
-  document.getElementById('pageTitle').textContent = cfg.ch + ' 채널 분석';
+  document.getElementById('pageTitle').textContent = '국내 ' + cfg.ch + ' 매출 현황';
   if (!mrLoaded) { spin.style.display = ''; body.innerHTML = ''; }
   const status = await loadMonthlyReportData().catch(() => ({ bqOk:false }));
   spin.style.display = 'none';
@@ -6384,7 +6382,7 @@ async function renderChannelView() {
   const hero = `
 <section class="kd-hero">
   <div>
-    <div class="kd-hero-chip">${cfg.ch} · ${Y}년 ${M ? M + '월' : '전체'}${cur.promo ? ' · ' + cur.promo : ''}</div>
+    <div class="kd-hero-chip">국내 ${cfg.ch} · ${Y}년 ${M ? M + '월' : '전체'}${cur.promo ? ' · ' + cur.promo : ''}</div>
     <div class="kd-hero-value num">${(cur.rev/1e8).toFixed(2)}<span class="kd-hero-unit">억원</span></div>
     <div class="kd-hero-note">${est ? `예상 마감 ${mon(cur.pj)}${M ? ` · 1~${cur.days}일 실적 기준` : ''}` : '마감 실적'}</div>
     <div class="mr-hero-cmp">${M ? `전월비${estTag} ${pct(cur.pj, prev?.rev)}<span class="sep">·</span>` : ''}전년비${estTag} ${pct(cur.pj, cur.ly)}</div>
